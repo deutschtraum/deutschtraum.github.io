@@ -1,6 +1,6 @@
 # Deutschtraum — yeni sürüm
 
-Derleme gerektirmeyen statik site: `index.html`, `app.js` (uygulama), `data.js` (tüm içerik: 54 ünite, kelimeler, alıştırmalar, diyaloglar, videolar, sınavlar).
+Derleme gerektirmeyen statik site: `index.html`, `app.js` (uygulama), `data.js` (tüm içerik: 54 ünite; content/genisleme.js ile 60 ünite, kelimeler, alıştırmalar, diyaloglar, videolar, sınavlar).
 
 ## GitHub'a yükleme
 1. Eski repoyu yedeklemek için önce bir dal açın (ör. `eski-surum`).
