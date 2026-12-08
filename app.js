@@ -368,6 +368,155 @@ PAGES.mufredat = function curriculum() {
 TITLES.curriculum = 'Müfredat — Deutschtraum';
 
 /* ---------- ünite ---------- */
+/* ---------- kademeli alıştırma motoru ----------
+   Aşamalar kolaydan zora gider; her aşamada yardım azalır.
+   type: 'mc' (çoktan seçmeli soru), 'pick' (seçmeli boşluk), 'bank' (kelime bankalı boşluk), 'type' (serbest yazım) */
+const KS_META = {
+  mc: { name: 'Isınma', sub: 'Çoktan seçmeli', help: 3, helpTxt: 'Bol yardım: 50/50 ve açıklama' },
+  pick: { name: 'Seçmeli boşluk', sub: 'Üç seçenekten biri', help: 2, helpTxt: 'Türkçesi görünür, ipucu ve 50/50 var' },
+  bank: { name: 'Kelime bankası', sub: 'Kelimeyi bankadan seç', help: 1, helpTxt: 'Türkçesi görünür, ipucu sorarsan puan azalır' },
+  type: { name: 'Serbest yazım', sub: 'Kendin yaz', help: 0, helpTxt: 'Yardım yok; Türkçesini açarsan puan azalır' }
+};
+const ksNorm = x => String(x || '').trim().replace(/\s+/g, ' ').toLowerCase().replace(/ß/g, 'ss').replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/[.!?,]+$/, '');
+function clozeStages(cloze, mcQs) {
+  const st = [];
+  if (mcQs && mcQs.length) st.push({ type: 'mc', items: mcQs });
+  if (cloze && cloze.length) {
+    const sorted = cloze.slice().sort((a, b) => a[5] - b[5]);
+    st.push({ type: 'pick', items: sorted.filter(c => c[5] <= 2) });
+    st.push({ type: 'bank', items: sorted.filter(c => c[5] >= 2) });
+    st.push({ type: 'type', items: sorted });
+  }
+  return st;
+}
+function stagedPractice(sel, stages, opts) {
+  opts = opts || {};
+  const key = opts.key || 'genel';
+  const host = () => $(sel);
+  if (!host() || !stages.length) return;
+  const st = { s: 0, i: 0, res: [], used: {}, helped: false, fifty: null, showTr: false, hint: false, typed: '' };
+  const bestKey = n => 'ks-' + key + '-' + n;
+  const prep = () => {
+    const g = stages[st.s];
+    g.opts = g.items.map(it => g.type === 'mc' ? null : shuffle([it[1]].concat(it[2])));
+    if (g.type === 'bank') g.bank = shuffle(g.items.map(it => it[1]).concat(g.items.slice(0, 3).map(it => it[2][0])));
+  };
+  const resetItem = () => { st.helped = false; st.fifty = null; st.showTr = false; st.hint = false; st.typed = ''; };
+  const meter = n => '<span class="ks-meter" aria-label="Yardım düzeyi ' + n + '/3">' + [0, 1, 2].map(k => '<i class="' + (k < n ? 'on' : '') + '"></i>').join('') + '</span>';
+  const tabsHtml = () => '<div class="ks-tabs" role="tablist" aria-label="Alıştırma aşamaları">' + stages.map((g, n) => {
+    const m = KS_META[g.type], b = S.best[bestKey(n)];
+    return '<button role="tab" aria-selected="' + (n === st.s) + '" data-a="ksgo" data-v="' + n + '" class="' + (n === st.s ? 'on' : '') + (b !== undefined ? ' done' : '') + '"><span class="n">' + (n + 1) + '</span><span class="t"><b>' + m.name + '</b><small>' + (b !== undefined ? '%' + Math.round(b * 100) + ' · ' : '') + m.sub + '</small></span>' + meter(m.help) + '</button>';
+  }).join('') + '</div>';
+  const sentence = (it, fill, state) => {
+    const parts = esc(it[0]).split('___');
+    return '<p class="ks-sent serif">' + parts[0] + (stages[st.s].type === 'type' && !state ? '<input class="ks-in" id="ksIn" autocomplete="off" autocapitalize="off" spellcheck="false" lang="de" aria-label="Boşluğa gelecek kelime" value="' + esc(st.typed) + '">' : '<span class="ks-blank ' + (state || '') + '">' + (fill ? esc(fill) : '&nbsp;') + '</span>') + (parts[1] || '') + '</p>';
+  };
+  const summary = () => {
+    const g = stages[st.s], m = KS_META[g.type];
+    const ok = st.res.filter(r => r.ok).length, pct = ok / g.items.length;
+    const stars = pct >= .9 ? 3 : pct >= .7 ? 2 : pct > 0 ? 1 : 0;
+    const prevBest = S.best[bestKey(st.s)];
+    if (prevBest === undefined || pct > prevBest) { S.best[bestKey(st.s)] = pct; save(); }
+    const last = st.s === stages.length - 1;
+    if (last && pct >= .7 && opts.onMastered) opts.onMastered();
+    return '<div class="ks-sum"><div class="ks-stars" aria-label="' + stars + ' yıldız">' + [0, 1, 2].map(k => '<span class="' + (k < stars ? 'on' : '') + '" style="animation-delay:' + (k * .15) + 's">★</span>').join('') + '</div>' +
+      '<div class="serif" style="font-size:56px;font-weight:300;line-height:1"><span class="gold">' + ok + '</span> / ' + g.items.length + '</div>' +
+      '<p class="lead" style="margin:12px auto 0;text-align:center">' + m.name + ' aşaması bitti. ' + (pct >= .9 ? 'Mükemmel, bir sonraki aşamaya hazırsın.' : pct >= .7 ? 'Güzel! Bir sonraki aşamada yardım azalacak.' : 'Bu aşamayı bir kez daha çözmek kalıcılığı artırır.') + '</p>' +
+      (st.res.some(r => !r.ok) ? '<div class="ks-wrong"><div class="eyebrow" style="color:var(--mute)">Tekrar bakmaya değer</div>' + st.res.map((r, k) => r.ok ? '' : '<div class="ks-wl"><span class="serif">' + esc(r.full) + '</span>' + (r.tr ? '<small>' + esc(r.tr) + '</small>' : '') + '</div>').join('') + '</div>' : '') +
+      '<div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:24px"><button class="btn" data-a="ksredo">Bu aşamayı tekrar çöz</button>' +
+      (!last ? '<button class="btn pri" data-a="ksgo" data-v="' + (st.s + 1) + '">' + (st.s + 2) + '. aşama: ' + KS_META[stages[st.s + 1].type].name + ' <span class="ar">→</span></button>' : (opts.finalBtn || '')) + '</div></div>';
+  };
+  const draw = () => {
+    const g = stages[st.s], m = KS_META[g.type];
+    st.type = g.type;
+    let body;
+    if (st.i >= g.items.length) body = summary();
+    else {
+      const it = g.items[st.i], r = st.res[st.i], answered = !!r;
+      const head = '<div class="ks-head"><span class="mute" style="font-size:14px">' + (st.s + 1) + '. aşama · ' + m.name + ' · Soru ' + (st.i + 1) + ' / ' + g.items.length + '</span><div class="dots">' + g.items.map((x, k) => '<i class="' + (k < st.i ? (st.res[k] && st.res[k].ok ? 'ok' : 'bad') : k === st.i ? 'on' : '') + '"></i>').join('') + '</div></div>' +
+        '<div class="ks-help mute">' + meter(m.help) + '<span>' + m.helpTxt + '</span></div>';
+      if (g.type === 'mc') {
+        const opt = it.options.map((o, k) => {
+          const hidden = st.fifty !== null && st.fifty.includes(k);
+          return hidden ? '' : quizOpt(o, k, answered ? (k === it.correctIndex ? 'ok' : k === r.pick ? 'bad' : '') : '', answered);
+        }).join('');
+        body = head + '<p style="margin:20px 0 18px;font-size:20px;line-height:1.5">' + esc(it.question) + '</p><div style="display:flex;flex-direction:column;gap:10px">' + opt + '</div>' +
+          (!answered ? '<div class="ks-tools"><button class="btn sm" data-a="ksfifty"' + (st.fifty !== null || it.options.length < 3 ? ' disabled' : '') + '>50/50</button></div>' : '') +
+          (answered ? '<div class="explain"><strong style="color:' + (r.ok ? 'var(--ok)' : 'var(--bad)') + '">' + (r.ok ? 'Doğru! ' : 'Tam olarak değil. ') + '</strong>' + esc(it.explanation || '') + '</div>' : '');
+      } else {
+        const opts2 = g.opts[st.i];
+        const fill = answered ? (r.ok ? it[1] : r.given || '') : '';
+        const sent = sentence(it, answered ? it[1] : '', answered ? (r.ok ? 'ok' : 'bad') : '');
+        const trLine = (g.type !== 'type' || st.showTr || answered) ? '<div class="ks-tr">' + esc(it[4]) + '</div>' : '';
+        let ctrl = '';
+        if (!answered) {
+          if (g.type === 'pick') ctrl = '<div class="ks-opts">' + opts2.map((o, k) => st.fifty !== null && st.fifty.includes(o) ? '' : '<button class="ks-chip" data-a="ksans" data-v="' + esc(o) + '">' + esc(o) + '</button>').join('') + '</div>';
+          if (g.type === 'bank') ctrl = '<div class="ks-bank">' + g.bank.map((o, k) => '<button class="ks-chip' + (st.used[k] ? ' used' : '') + '" data-a="ksans" data-v="' + esc(o) + '" data-k="' + k + '"' + (st.used[k] ? ' disabled' : '') + '>' + esc(o) + '</button>').join('') + '</div>';
+          if (g.type === 'type') ctrl = '<div class="ks-type"><div class="ks-umls">' + ['ä', 'ö', 'ü', 'ß', 'Ä', 'Ö', 'Ü'].map(c => '<button class="ks-chip sm" data-a="ksuml" data-v="' + c + '" aria-label="' + c + ' ekle">' + c + '</button>').join('') + '</div><button class="btn pri sm" data-a="kscheck">Kontrol et</button></div>';
+          const tools = [];
+          if (g.type === 'pick') tools.push('<button class="btn sm" data-a="ksfifty"' + (st.fifty !== null ? ' disabled' : '') + '>50/50</button>');
+          if (g.type === 'pick' || g.type === 'bank') tools.push('<button class="btn sm" data-a="kshint"' + (st.hint ? ' disabled' : '') + '>' + (g.type === 'bank' ? 'İpucu (puan azalır)' : 'İpucu') + '</button>');
+          if (g.type === 'type' && !st.showTr) tools.push('<button class="btn sm" data-a="kstr">Türkçesini göster (puan azalır)</button>');
+          ctrl += tools.length ? '<div class="ks-tools">' + tools.join('') + '</div>' : '';
+          if (st.hint) ctrl += '<div class="ks-hint"><span class="gl">İpucu:</span> ' + esc(it[3]) + (g.type === 'bank' ? ' · İlk harf: <b>' + esc(it[1].charAt(0)) + '</b>' : '') + '</div>';
+        }
+        const fb = answered ? '<div class="explain"><strong style="color:' + (r.ok ? 'var(--ok)' : 'var(--bad)') + '">' + (r.ok ? (r.note ? 'Doğru, ama yazımı: ' : 'Doğru! ') : 'Doğrusu: ') + '</strong>' + (r.ok && !r.note ? esc(it[3]) : '<span class="serif" style="font-size:18px;color:var(--ink)">' + esc(it[1]) + '</span> · ' + esc(it[3])) + (r.given && !r.ok ? '<div class="mute" style="margin-top:6px;font-size:14px">Senin cevabın: ' + esc(r.given) + '</div>' : '') + '</div>' : '';
+        body = head + sent + trLine + ctrl + fb;
+      }
+      if (answered) body += '<div style="margin-top:18px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">' + (g.type !== 'mc' ? sayBtn(it[0].replace('___', it[1]), 'sm') : '<span></span>') + '<button class="btn pri sm" data-a="ksnext">' + (st.i + 1 < g.items.length ? 'Sonraki' : 'Aşama sonucu') + ' <span class="ar">→</span></button></div>';
+    }
+    const h = host(); if (!h) return;
+    h.innerHTML = tabsHtml() + '<div class="ks-card" id="ksCard">' + body + '</div>';
+    const inp = $('#ksIn');
+    if (inp) {
+      inp.focus({ preventScroll: true });
+      inp.addEventListener('input', e => { st.typed = e.target.value; });
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); H.kscheck(); } });
+    }
+  };
+  const record = (ok, extra) => {
+    const g = stages[st.s], it = g.items[st.i];
+    const full = g.type === 'mc' ? it.question + ' → ' + it.options[it.correctIndex] : it[0].replace('___', it[1]);
+    st.res[st.i] = Object.assign({ ok: ok, full: full, tr: g.type === 'mc' ? '' : it[4] }, extra || {});
+    if (ok) {
+      const base = [3, 4, 5, 6][['mc', 'pick', 'bank', 'type'].indexOf(g.type)];
+      addXP(st.helped ? Math.max(1, Math.floor(base / 2)) : base);
+    } else if (window.navigator.vibrate) { try { navigator.vibrate(40); } catch (e) {} }
+    draw();
+  };
+  H.ksgo = d => { const n = +d.v; if (n < 0 || n >= stages.length) return; st.s = n; st.i = 0; st.res = []; st.used = {}; resetItem(); prep(); draw(); host().scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  H.ksredo = () => H.ksgo({ v: st.s });
+  H.ksnext = () => { st.i++; resetItem(); draw(); };
+  H.ksfifty = () => {
+    const g = stages[st.s], it = g.items[st.i];
+    if (g.type === 'mc') { const wrong = it.options.map((o, k) => k).filter(k => k !== it.correctIndex); st.fifty = shuffle(wrong).slice(0, Math.max(1, wrong.length - 1)); }
+    else st.fifty = [shuffle(it[2])[0]];
+    st.helped = true; draw();
+  };
+  H.kshint = () => { st.hint = true; if (stages[st.s].type === 'bank') st.helped = true; draw(); };
+  H.kstr = () => { st.showTr = true; st.helped = true; draw(); };
+  H.ksuml = d => { const inp = $('#ksIn'); if (!inp) return; const p = inp.selectionStart ?? inp.value.length; inp.value = inp.value.slice(0, p) + d.v + inp.value.slice(inp.selectionEnd ?? p); st.typed = inp.value; inp.focus(); inp.setSelectionRange(p + 1, p + 1); };
+  H.pick = d => {
+    const g = stages[st.s]; if (g.type !== 'mc' || st.res[st.i]) return;
+    const k = +d.i; record(k === g.items[st.i].correctIndex, { pick: k });
+  };
+  H.ksans = d => {
+    const g = stages[st.s], it = g.items[st.i]; if (st.res[st.i]) return;
+    const ok = d.v === it[1];
+    if (g.type === 'bank' && ok && d.k !== undefined) st.used[d.k] = true;
+    record(ok, { given: d.v });
+  };
+  H.kscheck = () => {
+    const g = stages[st.s], it = g.items[st.i]; if (st.res[st.i] || g.type !== 'type') return;
+    const v = ($('#ksIn') || {}).value || st.typed;
+    if (!v.trim()) { const c = $('#ksCard'); if (c) { c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); } return; }
+    const exact = v.trim().replace(/[.!?]+$/, '') === it[1];
+    const close = !exact && ksNorm(v) === ksNorm(it[1]);
+    record(exact || close, { given: v.trim(), note: close });
+  };
+  prep(); draw();
+}
+
 PAGES.unite = function unit(arg) {
   const lv = arg.lv, us = unitsOf(lv), idx = us.findIndex(u => u.num === arg.num);
   if (idx < 0) { go('mufredat'); return; }
@@ -419,15 +568,13 @@ PAGES.unite = function unit(arg) {
     '<div class="card rv" style="--d:.08s;background:linear-gradient(160deg,var(--gold),var(--gold2));border:0;color:var(--goldink)"><div style="font-size:13px;opacity:.75">Aklında kalsın</div><p style="margin:12px 0 0;font-size:17px;line-height:1.7">' + esc(u.remember) + '</p></div></div>' +
     extraHtml + examplesHtml + mistakesHtml + vocabHtml +
     (vids.length ? '<div class="rv"><h2 class="h3" style="margin:20px 0 16px">Bu üniteyle ilgili <span class="it gl">videolar</span></h2><div class="grid g3">' + vids.map(videoCard).join('') + '</div></div>' : '') +
-    '<div class="card rv" style="background:var(--bg2);margin-top:20px"><h2 class="h3">Ünite <span class="it gl">alıştırması</span></h2><div id="quizBox" style="margin-top:20px"></div></div>' +
+    '<div class="card rv" id="ksWrap" style="background:var(--bg2);margin-top:20px"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:10px"><h2 class="h3">Kademeli <span class="it gl">alıştırma</span></h2><span class="mute" style="font-size:14px">Kolaydan zora · yardım her aşamada azalır</span></div><div id="ksBox" style="margin-top:20px"></div></div>' +
     '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;margin-top:12px">' + (prev ? '<a class="btn" href="#unite-' + ukey(lv, prev) + '">← Ünite ' + prev.num + '</a>' : '<span></span>') +
     (next ? '<a class="btn pri" href="#unite-' + ukey(lv, next) + '">Ünite ' + next.num + ' · ' + esc(next.title.split(/[:(&—]/)[0].trim()) + ' <span class="ar">→</span></a>' : (lv !== 'B1' ? '<button class="btn pri" data-a="nextlv">' + LEVELS[LEVELS.indexOf(lv) + 1] + ' seviyesine geç <span class="ar">→</span></button>' : '<a class="btn pri" href="#sinav">Goethe B1 provasına gir <span class="ar">→</span></a>')) + '</div></div></section>'
   );
-  drawQuiz();
-  H.pick = d => { if (Q.picks[Q.i] !== undefined) return; Q.picks[Q.i] = +d.i; if (+d.i === Q.qs[Q.i].correctIndex) addXP(5); drawQuiz(); };
-  H.qnext = () => { Q.i++; drawQuiz(); $('#quizBox').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
-  H.qreset = () => { Q.i = 0; Q.picks = []; drawQuiz(); };
-  H.complete = () => { S.done[key] = true; save(); addXP(20, 'Ünite ' + u.num + ' tamamlandı'); drawQuiz(); };
+  const finalBtn = next ? '<a class="btn pri" href="#unite-' + ukey(lv, next) + '">Ünite ' + next.num + '’e geç <span class="ar">→</span></a>' : '<a class="btn pri" href="#mufredat">Müfredata dön <span class="ar">→</span></a>';
+  stagedPractice('#ksBox', clozeStages((window.DXC || {})[key], Q.qs), { key: key, finalBtn: finalBtn, onMastered: () => { if (!S.done[key]) { S.done[key] = true; save(); addXP(20, 'Ünite ' + u.num + ' tamamlandı'); } } });
+  H.complete = () => { S.done[key] = true; save(); addXP(20, 'Ünite ' + u.num + ' tamamlandı'); };
   H.nextlv = () => { const n = LEVELS[LEVELS.indexOf(lv) + 1]; S.level = n; save(); hud(); go('unite-' + n.toLowerCase() + '-01'); };
   bindVideos();
 };
@@ -569,9 +716,9 @@ TITLES.vocab = 'Kelimeler — Deutschtraum';
 /* ---------- alıştırma ---------- */
 PAGES.alistirma = function practice() {
   const lv = S.level, D = DA.levels[lv];
-  let tab = 'test';
+  let tab = 'bosluk';
   render(head(lv + ' · alıştırma merkezi', 'Pratik, <span class="it gold">pratik, pratik</span>', 'Çoktan seçmeli test, cümle kurma ve dinleme. Her doğru cevap XP kazandırır.') +
-    '<section class="wrap" style="padding-block:36px 110px"><div class="u" style="animation-delay:.2s">' + tabs([['test', 'Test (' + D.quiz.length + ')'], ['cumle', 'Cümle kurma (' + D.satzbau.length + ')'], ['dinle', 'Dinleme (' + D.listening.length + ')']], tab, 'ptab') + '</div><div id="pHost" class="card" style="margin-top:32px;background:var(--bg2);max-width:900px"></div></section>');
+    '<section class="wrap" style="padding-block:36px 110px"><div class="u" style="animation-delay:.2s">' + tabs([['bosluk', 'Kademeli boşluk doldurma'], ['test', 'Test (' + D.quiz.length + ')'], ['cumle', 'Cümle kurma (' + D.satzbau.length + ')'], ['dinle', 'Dinleme (' + D.listening.length + ')']], tab, 'ptab') + '</div><div id="pHost" class="card" style="margin-top:32px;background:var(--bg2);max-width:900px"></div></section>');
   const host = () => $('#pHost');
   /* test */
   const topics = ['Karışık', ...new Set(D.quiz.map(q => q.topic))];
@@ -616,12 +763,22 @@ PAGES.alistirma = function practice() {
       '<p style="font-size:19px;margin:0 0 18px">' + esc(it.question) + '</p><div style="display:flex;flex-direction:column;gap:10px">' + it.options.map((o, i) => quizOpt(o, i, lp !== null ? (i === it.correctIndex ? 'ok' : i === lp ? 'bad' : '') : '', lp !== null)).join('') + '</div>' +
       (lp !== null ? '<div class="explain"><strong style="color:' + (lp === it.correctIndex ? 'var(--ok)' : 'var(--bad)') + '">' + (lp === it.correctIndex ? 'Doğru! ' : 'Tam olarak değil. ') + '</strong>' + esc(it.explanation) + '<div class="serif it" style="margin-top:12px;font-size:17px;color:var(--ink)">„' + esc(it.spokenText) + '“</div></div><div style="margin-top:18px;text-align:right"><button class="btn pri sm" data-a="lnext">Sonraki kayıt <span class="ar">→</span></button></div>' : '');
   };
-  const draw = () => { const h = host(); h.style.animation = 'none'; void h.offsetWidth; h.style.animation = 'fade .6s var(--ease) both'; (tab === 'test' ? drawTest : tab === 'cumle' ? drawS : drawL)(); };
-  H.ptab = d => { tab = d.v; $$('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === tab)); draw(); };
+  const draw = () => { const h = host(); h.style.animation = 'none'; void h.offsetWidth; h.style.animation = 'fade .6s var(--ease) both'; (tab === 'bosluk' ? (() => drawB()) : tab === 'test' ? drawTest : tab === 'cumle' ? drawS : drawL)(); };
+  let pPick = null;
+  const lvCloze = unitsOf(lv).flatMap(x => ((window.DXC || {})[ukey(lv, x)] || []));
+  const drawB = () => {
+    const by = n => shuffle(lvCloze.filter(c => c[5] === n));
+    const stg = [{ type: 'pick', items: by(1).slice(0, 8) }, { type: 'bank', items: by(2).slice(0, 8) }, { type: 'type', items: by(3).slice(0, 8) }].filter(g => g.items.length);
+    host().innerHTML = '<p class="mute" style="margin:0 0 18px;font-size:15px">' + lv + ' ünitelerindeki ' + lvCloze.length + ' cümleden her seferinde yeni bir tur: önce seçmeli (kolay), sonra kelime bankalı (orta), en son serbest yazım (zor).</p><div id="pKs"></div><div style="margin-top:18px;text-align:right"><button class="btn sm" data-a="pbnew">Yeni tur ↻</button></div>';
+    stagedPractice('#pKs', stg, { key: 'pratik-' + lv, finalBtn: '<button class="btn pri" data-a="pbnew">Yeni tur ↻</button>' });
+  };
+  H.pbnew = () => drawB();
+  H.ptab = d => { tab = d.v; $$('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.v === tab)); if (tab !== 'bosluk') H.pick = pPick; draw(); };
   H.pick = d => {
     if (tab === 'test') { if (picks[qi] !== undefined) return; picks[qi] = +d.i; if (+d.i === set[qi].correctIndex) addXP(3); drawTest(); }
     else if (tab === 'dinle') { if (lp !== null) return; lp = +d.i; if (lp === D.listening[li % D.listening.length].correctIndex) addXP(4); drawL(); }
   };
+  pPick = H.pick;
   H.tnext = () => { qi++; drawTest(); };
   H.tnew = () => { newSet(); draw(); };
   H.spick = d => { if (sres !== null) return; const t = tiles.find(x => x.i === +d.i); built.push(t); drawS(); };
